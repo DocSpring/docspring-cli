@@ -945,3 +945,43 @@ fn support_watch_rides_out_a_server_error_while_waiting_and_says_why_when_the_fi
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert!(stderr(&output).contains("it answered 503"), "{}", stderr(&output));
 }
+
+#[test]
+fn support_watch_rides_out_a_server_error_reading_the_ticket_after_it_changed() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counted = reads.clone();
+    let server = Server::start(move |request, base| {
+        if request.path.starts_with("/api/v2/support/watch/secret") {
+            // The first poll has no ETag; every later one sees the team's reply
+            let updated_at = if request.if_none_match.is_none() {
+                "2026-11-17T00:00:00Z"
+            } else {
+                "2026-11-17T01:00:00Z"
+            };
+            return Reply::json(
+                200,
+                json!({ "updated_at": updated_at, "status": "open", "unread_count": 0, "min_interval_seconds": 0, "long_poll": false }),
+            );
+        }
+        match counted.fetch_add(1, Ordering::SeqCst) {
+            0 => Reply::json(200, support_ticket(base, 0)),
+            // A deploy of the API just as the team replied
+            1 => Reply::json(503, json!({ "error": { "message": "unavailable" } })),
+            _ => Reply::json(200, support_ticket(base, 1)),
+        }
+    });
+    let output = with_token(
+        docspring(dir.path()).args(["support", "watch", "tkt_test", "--json", "--timeout", "30"]),
+        &server,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let ticket: Value = serde_json::from_slice(&output.stdout).expect("the ticket as JSON");
+    assert_eq!(ticket["unread_count"], 1);
+    assert_eq!(reads.load(Ordering::SeqCst), 3);
+    assert!(
+        stderr(&output).contains("Couldn't read the ticket after it changed"),
+        "{}",
+        stderr(&output)
+    );
+}

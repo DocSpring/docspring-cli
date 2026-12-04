@@ -86,12 +86,13 @@ pub async fn watch(runner: &Runner, args: WatchArgs) -> CommandResult {
             Err(_) => Poll::Unchanged,
         };
         if let Poll::Changed(new_etag, _) = answer {
-            let changed = get_ticket(runner, &args.ticket_id).await?;
-            // A change that isn't news (the ticket was read somewhere else) keeps waiting
-            if changed.unread_count > 0 || changed.status != ticket.status {
-                return print(runner, &changed);
+            match read_changed(runner, &args.ticket_id).await? {
+                // A change that isn't news (the ticket was read somewhere else) keeps waiting
+                Some(changed) if changed.unread_count > 0 || changed.status != ticket.status => return print(runner, &changed),
+                Some(_) => etag = new_etag,
+                // The ETag stays as it was, so the next poll says it changed again and the ticket is read again
+                None => runner.notice("Couldn't read the ticket after it changed. Trying again."),
             }
-            etag = new_etag;
         }
         // A host that answers at once, or a long poll that came back early, is asked again no sooner than it allows
         let pause = interval.saturating_sub(asked.elapsed()).min(timeout.saturating_sub(started.elapsed()));
@@ -150,6 +151,18 @@ async fn poll(http: &reqwest::Client, url: &str, etag: Option<&str>, wait: u64) 
 async fn get_ticket(runner: &Runner, id: &str) -> Result<docspring::models::SupportTicket, CliError> {
     let params = docspring::GetSupportTicketParams::builder().ticket_id(id.to_owned()).build();
     runner.client().await?.get_support_ticket(params).await.map_err(CliError::from_sdk)
+}
+
+/// Reads the ticket after the watch URL said it changed. None for a request that didn't get through or a server error,
+/// which the wait rides out as it does on the watch URL (a deploy of the API); any other error ends the command
+async fn read_changed(runner: &Runner, id: &str) -> Result<Option<docspring::models::SupportTicket>, CliError> {
+    let params = docspring::GetSupportTicketParams::builder().ticket_id(id.to_owned()).build();
+    match runner.client().await?.get_support_ticket(params).await {
+        Ok(ticket) => Ok(Some(ticket)),
+        Err(docspring::Error::Reqwest(_)) => Ok(None),
+        Err(docspring::Error::ResponseError(response)) if response.status.is_server_error() => Ok(None),
+        Err(error) => Err(CliError::from_sdk(error)),
+    }
 }
 
 fn print(runner: &Runner, ticket: &docspring::models::SupportTicket) -> CommandResult {

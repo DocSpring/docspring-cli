@@ -34,6 +34,14 @@ pub enum ApiCommand {
         #[command(subcommand)]
         command: CustomFilesCommand,
     },
+    #[command(
+        name = "jobs",
+        about = "Run the PDF tools on your files (split, merge, watermark, convert and more), and get, list and delete their jobs"
+    )]
+    Jobs {
+        #[command(subcommand)]
+        command: JobsCommand,
+    },
     #[command(name = "uploads", about = "Upload files to DocSpring's storage")]
     Uploads {
         #[command(subcommand)]
@@ -97,6 +105,7 @@ impl ApiCommand {
             ApiCommand::Submissions { command } => command.run(runner).await,
             ApiCommand::CombinedPdfs { command } => command.run(runner).await,
             ApiCommand::CustomFiles { command } => command.run(runner).await,
+            ApiCommand::Jobs { command } => command.run(runner).await,
             ApiCommand::Uploads { command } => command.run(runner).await,
             ApiCommand::Folders { command } => command.run(runner).await,
             ApiCommand::SignatureRequests { command } => command.run(runner).await,
@@ -197,7 +206,7 @@ pub enum TemplatesCommand {
     #[command(
         name = "page-images",
         about = "Get images of a template's pages",
-        long_about = "Get images of a template's pages\n\nReturns a JPEG image of each page of a PDF template's PDF, with temporary links to download them: the draft's PDF, or a published version's. Use them to see the pages that fields are placed on."
+        long_about = "Get images of a template's pages\n\nReturns a JPEG image of each page of a PDF template, with temporary links to download them: the draft's pages, or a published version's. Use them to see the pages that fields are placed on. They're the pages the template's generated PDFs have, in their order (its `page_list`)."
     )]
     PageImages(GetTemplatePageImagesArgs),
     #[command(
@@ -464,6 +473,137 @@ impl CombinedPdfsCommand {
             CombinedPdfsCommand::Get(args) => get_combined_pdf(runner, args).await,
             CombinedPdfsCommand::Create(args) => create_combined_pdf(runner, args).await,
             CombinedPdfsCommand::Expire(args) => expire_combined_pdf(runner, args).await,
+        }
+    }
+}
+
+/// Run the PDF tools on your files (split, merge, watermark, convert and more), and get, list and delete their jobs
+#[derive(Debug, Subcommand)]
+pub enum JobsCommand {
+    #[command(
+        name = "list",
+        about = "List jobs",
+        long_about = "List jobs\n\nReturns the jobs in your account, newest first, one page at a time. Filter them by tool with `operation`."
+    )]
+    List(ListJobsArgs),
+    #[command(
+        name = "get",
+        about = "Get a job",
+        long_about = "Get a job\n\nReturns a job, with temporary links to download the files it made once it has run."
+    )]
+    Get(GetJobArgs),
+    #[command(
+        name = "delete",
+        about = "Delete a job",
+        long_about = "Delete a job\n\nDeletes a job's files now, instead of when it expires, and returns the expired job. A job that hasn't finished is cancelled: it fails with an `error_message` saying it was deleted, and isn't charged."
+    )]
+    Delete(DeleteJobArgs),
+    #[command(
+        name = "split-pdf",
+        about = "Split a PDF",
+        long_about = "Split a PDF\n\nSplits a PDF into a file per page, a file every few pages (`pages_per_file`), or a file per range (`ranges`).\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    SplitPdf(SplitPdfArgs),
+    #[command(
+        name = "extract-pages",
+        about = "Extract pages from a PDF",
+        long_about = "Extract pages from a PDF\n\nMakes a PDF of the pages you list, in that order. Use it to remove or reorder pages too.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    ExtractPages(ExtractPagesArgs),
+    #[command(
+        name = "rotate-pages",
+        about = "Rotate pages",
+        long_about = "Rotate pages\n\nTurns pages by 90, 180 or 270 degrees, added to each page's own rotation.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    RotatePages(RotatePagesArgs),
+    #[command(
+        name = "encrypt-pdf",
+        about = "Encrypt a PDF",
+        long_about = "Encrypt a PDF\n\nEncrypts a PDF with AES-256: a password to open it, and limits on printing, copying and changes. Passwords are never shown in the job's `options`.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    EncryptPdf(EncryptPdfArgs),
+    #[command(
+        name = "decrypt-pdf",
+        about = "Decrypt a PDF",
+        long_about = "Decrypt a PDF\n\nRemoves the password and permissions from a PDF you have the password for.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    DecryptPdf(DecryptPdfArgs),
+    #[command(
+        name = "watermark-pdf",
+        about = "Watermark a PDF",
+        long_about = "Watermark a PDF\n\nPuts text across the pages, such as CONFIDENTIAL, over or under their content.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    WatermarkPdf(WatermarkPdfArgs),
+    #[command(
+        name = "add-page-numbers",
+        about = "Add page numbers",
+        long_about = "Add page numbers\n\nNumbers the pages with a label such as \"Page 2 of 9\", where you choose.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    AddPageNumbers(AddPageNumbersArgs),
+    #[command(
+        name = "compress-pdf",
+        about = "Compress a PDF",
+        long_about = "Compress a PDF\n\nMakes a PDF smaller without losing quality: streams are recompressed and objects packed, and images keep their quality.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    CompressPdf(CompressPdfArgs),
+    #[command(
+        name = "flatten-pdf",
+        about = "Flatten a PDF",
+        long_about = "Flatten a PDF\n\nDraws a PDF's form fields and annotations into its pages, so they can't be changed.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    FlattenPdf(FlattenPdfArgs),
+    #[command(
+        name = "pdf-to-images",
+        about = "Render PDF pages as images",
+        long_about = "Render PDF pages as images\n\nRenders pages as PNG or JPEG images, one file per page, up to 100 pages a job. A submission's page images are free with POST /submissions/{submission_id}/generate_files.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    PdfToImages(PdfToImagesArgs),
+    #[command(
+        name = "images-to-pdf",
+        about = "Convert images to a PDF",
+        long_about = "Convert images to a PDF\n\nMakes a PDF with one PNG or JPEG image on each page, in order.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    ImagesToPdf(ImagesToPdfArgs),
+    #[command(
+        name = "pdf-to-text",
+        about = "Extract text from a PDF",
+        long_about = "Extract text from a PDF\n\nExtracts a PDF's text into a .txt file, in reading order. Scanned pages have no text (there's no OCR yet).\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    PdfToText(PdfToTextArgs),
+    #[command(
+        name = "html-to-pdf",
+        about = "Convert HTML to a PDF",
+        long_about = "Convert HTML to a PDF\n\nConverts a page of HTML and CSS to PDF, with the page size, margins, header and footer you send. DocSpring's Standard engine converts it, which doesn't run JavaScript: a page with a script element fails. To fill a page in with data, make it an HTML template instead.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    HtmlToPdf(HtmlToPdfArgs),
+    #[command(
+        name = "markdown-to-pdf",
+        about = "Convert Markdown to a PDF",
+        long_about = "Convert Markdown to a PDF\n\nConverts GitHub Flavored Markdown to PDF with DocSpring's stylesheet for Markdown, and your own CSS after it.\n\nReturns a job. The tool runs in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /jobs/{job_id} until `state` isn't `pending`. The job's files are kept for a day after it finishes, unless you set `expires_in`."
+    )]
+    MarkdownToPdf(MarkdownToPdfArgs),
+}
+
+impl JobsCommand {
+    pub async fn run(self, runner: &Runner) -> CommandResult {
+        match self {
+            JobsCommand::List(args) => list_jobs(runner, args).await,
+            JobsCommand::Get(args) => get_job(runner, args).await,
+            JobsCommand::Delete(args) => delete_job(runner, args).await,
+            JobsCommand::SplitPdf(args) => split_pdf(runner, args).await,
+            JobsCommand::ExtractPages(args) => extract_pages(runner, args).await,
+            JobsCommand::RotatePages(args) => rotate_pages(runner, args).await,
+            JobsCommand::EncryptPdf(args) => encrypt_pdf(runner, args).await,
+            JobsCommand::DecryptPdf(args) => decrypt_pdf(runner, args).await,
+            JobsCommand::WatermarkPdf(args) => watermark_pdf(runner, args).await,
+            JobsCommand::AddPageNumbers(args) => add_page_numbers(runner, args).await,
+            JobsCommand::CompressPdf(args) => compress_pdf(runner, args).await,
+            JobsCommand::FlattenPdf(args) => flatten_pdf(runner, args).await,
+            JobsCommand::PdfToImages(args) => pdf_to_images(runner, args).await,
+            JobsCommand::ImagesToPdf(args) => images_to_pdf(runner, args).await,
+            JobsCommand::PdfToText(args) => pdf_to_text(runner, args).await,
+            JobsCommand::HtmlToPdf(args) => html_to_pdf(runner, args).await,
+            JobsCommand::MarkdownToPdf(args) => markdown_to_pdf(runner, args).await,
         }
     }
 }
@@ -871,7 +1011,7 @@ pub enum SupportCommand {
     #[command(
         name = "ask",
         about = "Ask for help",
-        long_about = "Ask for help\n\nAsks DocSpring's AI help a question, and answers it at once from DocSpring's documentation: how to do something, what an error means, whether something is supported. An AI agent calls this first when a request fails or it isn't sure how to do what its user asked. It opens no ticket and reaches no person, so there's nothing to ask the user first.\n\nThe answer comes from the documentation and nothing else: it knows nothing about your account, templates or documents. When it doesn't solve the problem, send feedback or open a support ticket (`next`).\n\nIt needs no credentials. With them, the question counts against your account's daily limit, which is higher than an anonymous caller's, and higher again for accounts on a paid plan. On a sync.api host the response waits for the answer; on other hosts it's the pending help request, to get until its `state` isn't `pending`."
+        long_about = "Ask for help\n\nAsks DocSpring's AI help a question: how to do something, what an error means, whether something is supported. An AI agent calls this first when a request fails or it isn't sure how to do what its user asked. It opens no ticket and reaches no person, so there's nothing to ask the user first.\n\nIt answers from what DocSpring has published: the documentation, this API reference, the changelog, the agent skills, and support notes on known limitations and what's planned. It knows nothing about your account, templates or documents. When it doesn't solve the problem, send feedback or open a support ticket (`next`). For a follow-up, send the questions and answers so far as `conversation`.\n\nTokens and keys it recognises, and the values of a submission's `data` object, are removed from the question before it's stored or answered. It needs no credentials. With them, the question counts against your account's daily limit, which is higher than an anonymous caller's, and higher again for accounts on a paid plan. On a sync.api host the response waits for the answer; on other hosts it's the pending help request, to get until its `state` isn't `pending`."
     )]
     Ask(AskSupportHelpArgs),
     #[command(
@@ -883,13 +1023,13 @@ pub enum SupportCommand {
     #[command(
         name = "send-feedback",
         about = "Send feedback",
-        long_about = "Send feedback\n\nTells the DocSpring team about something that got in the way while the work still got done: a confusing error, a missing feature, wrong documentation, a bug you worked around, or an idea. For AI agents as much as people: an agent sends it without asking its user, at most once per distinct problem, and tells them afterwards.\n\nNobody replies to feedback, and it can't be read back. When you're blocked or need an answer, open a support ticket instead. Every API token and connected app can send feedback, whatever its scopes. An account can send 50 pieces of feedback in 24 hours."
+        long_about = "Send feedback\n\nTells the DocSpring team about something that got in the way while the work still got done: a confusing error, a missing feature, wrong documentation, a bug you worked around, or an idea. For AI agents as much as people: an agent sends it without asking its user, at most once per distinct problem, and tells them afterwards.\n\nNobody replies to feedback, and it can't be read back. When you're blocked or need an answer, open a support ticket instead. Every API token and connected app can send feedback, whatever its scopes. An account can send 50 pieces of feedback in 24 hours. Tokens and keys DocSpring recognises, and the values of a submission's `data` object, are removed before it's stored."
     )]
     SendFeedback(SendSupportFeedbackArgs),
     #[command(
         name = "open-ticket",
         about = "Open a support ticket",
-        long_about = "Open a support ticket\n\nOpens a support ticket with the DocSpring team, for when you're blocked, got a wrong result or need an answer. A person on the team reads every ticket and replies on it. The reply is also emailed to the user the API token or connected app belongs to (`notifications.email`), and `watch_url` says when the ticket changes.\n\nAn AI agent asks its user before opening a ticket, showing them everything it would send, unless the user asked for the ticket (`source: user`). For something that only got in the way, send feedback instead. Every API token and connected app can open tickets, whatever its scopes. An account can open 20 tickets in 24 hours."
+        long_about = "Open a support ticket\n\nOpens a support ticket with the DocSpring team, for when you're blocked, got a wrong result or need an answer. A person on the team reads every ticket and replies on it. The reply is also emailed to the user the API token or connected app belongs to (`notifications.email`), and `watch_url` says when the ticket changes.\n\nAn AI agent asks its user before opening a ticket, showing them everything it would send, unless the user asked for the ticket (`source: user`). For something that only got in the way, send feedback instead. Every API token and connected app can open tickets, whatever its scopes. An account can open 20 tickets in 24 hours. Tokens and keys DocSpring recognises, and the values of a submission's `data` object, are removed from tickets and replies before they're stored."
     )]
     OpenTicket(OpenSupportTicketArgs),
     #[command(
@@ -967,6 +1107,43 @@ impl ExportsCommand {
 }
 
 #[derive(Debug, Args)]
+pub struct AddPageNumbersArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF, and where to put the page numbers. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl AddPageNumbersArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::AddPageNumbersParams, CliError> {
+        let body: docspring::models::AddPageNumbersRequest = runner.body("addPageNumbers", &self.data)?;
+        Ok(docspring::AddPageNumbersParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn add_page_numbers(runner: &Runner, args: AddPageNumbersArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.add_page_numbers(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct AddTemplateFieldsArgs {
     #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
     pub template_id: String,
@@ -1037,6 +1214,43 @@ impl AskSupportHelpArgs {
 async fn ask_support_help(runner: &Runner, args: AskSupportHelpArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.ask_support_help(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct CompressPdfArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF to compress. Compression is lossless: streams are recompressed and objects packed, and images keep their quality. A PDF that can't be made smaller comes back as it was. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl CompressPdfArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::CompressPdfParams, CliError> {
+        let body: docspring::models::CompressPdfRequest = runner.body("compressPdf", &self.data)?;
+        Ok(docspring::CompressPdfParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn compress_pdf(runner: &Runner, args: CompressPdfArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.compress_pdf(params).await;
     runner.finish(result, None)
 }
 
@@ -1567,6 +1781,43 @@ async fn create_webhook(runner: &Runner, args: CreateWebhookArgs) -> CommandResu
 }
 
 #[derive(Debug, Args)]
+pub struct DecryptPdfArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The encrypted PDF and its password. A PDF that only limits printing or copying opens without one, and decrypting it removes the limits. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl DecryptPdfArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::DecryptPdfParams, CliError> {
+        let body: docspring::models::DecryptPdfRequest = runner.body("decryptPdf", &self.data)?;
+        Ok(docspring::DecryptPdfParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn decrypt_pdf(runner: &Runner, args: DecryptPdfArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.decrypt_pdf(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct DeleteAccountEmailActionArgs {
     #[arg(value_name = "EMAIL_ACTION_ID", help = "The account email action's ID", value_parser = crate::runner::path_segment)]
     pub email_action_id: String,
@@ -1741,6 +1992,34 @@ async fn delete_folder(runner: &Runner, args: DeleteFolderArgs) -> CommandResult
 }
 
 #[derive(Debug, Args)]
+pub struct DeleteJobArgs {
+    #[arg(value_name = "JOB_ID", help = "The job's ID", value_parser = crate::runner::path_segment)]
+    pub job_id: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl DeleteJobArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::DeleteJobParams, CliError> {
+        Ok(docspring::DeleteJobParams::builder()
+            .job_id(self.job_id)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn delete_job(runner: &Runner, args: DeleteJobArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.delete_job(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct DeleteTemplateArgs {
     #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
     pub template_id: String,
@@ -1805,6 +2084,43 @@ async fn delete_webhook(runner: &Runner, args: DeleteWebhookArgs) -> CommandResu
 }
 
 #[derive(Debug, Args)]
+pub struct EncryptPdfArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF, and the passwords and permissions to encrypt it with (AES-256). As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl EncryptPdfArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::EncryptPdfParams, CliError> {
+        let body: docspring::models::EncryptPdfRequest = runner.body("encryptPdf", &self.data)?;
+        Ok(docspring::EncryptPdfParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn encrypt_pdf(runner: &Runner, args: EncryptPdfArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.encrypt_pdf(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct ExpireCombinedPdfArgs {
     #[arg(value_name = "COMBINED_PDF_ID", help = "The combined PDF's ID", value_parser = crate::runner::path_segment)]
     pub combined_pdf_id: String,
@@ -1857,6 +2173,80 @@ impl ExpireSubmissionArgs {
 async fn expire_submission(runner: &Runner, args: ExpireSubmissionArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.expire_submission(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct ExtractPagesArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF, and the pages to put in the new one. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl ExtractPagesArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::ExtractPagesParams, CliError> {
+        let body: docspring::models::ExtractPagesRequest = runner.body("extractPages", &self.data)?;
+        Ok(docspring::ExtractPagesParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn extract_pages(runner: &Runner, args: ExtractPagesArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.extract_pages(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct FlattenPdfArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF whose form fields and annotations become part of its pages, so they can't be changed. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl FlattenPdfArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::FlattenPdfParams, CliError> {
+        let body: docspring::models::FlattenPdfRequest = runner.body("flattenPdf", &self.data)?;
+        Ok(docspring::FlattenPdfParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn flatten_pdf(runner: &Runner, args: FlattenPdfArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.flatten_pdf(params).await;
     runner.finish(result, None)
 }
 
@@ -2040,6 +2430,24 @@ impl GetFolderArgs {
 async fn get_folder(runner: &Runner, args: GetFolderArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.get_folder(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct GetJobArgs {
+    #[arg(value_name = "JOB_ID", help = "The job's ID", value_parser = crate::runner::path_segment)]
+    pub job_id: String,
+}
+
+impl GetJobArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::GetJobParams, CliError> {
+        Ok(docspring::GetJobParams::builder().job_id(self.job_id).build())
+    }
+}
+
+async fn get_job(runner: &Runner, args: GetJobArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.get_job(params).await;
     runner.finish(result, None)
 }
 
@@ -2336,6 +2744,80 @@ impl GetWebhookArgs {
 async fn get_webhook(runner: &Runner, args: GetWebhookArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.get_webhook(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct HtmlToPdfArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "A page of HTML to convert to PDF, as `html` or as a file in `input` (one of them), with the page's settings. The Standard engine converts it unless you ask for Chromium: it doesn't run JavaScript, so a page with a script element fails with a message that says to send `engine` `chromium`. Images, stylesheets and fonts the page links to are downloaded, and on the Standard engine a link that can't be downloaded fails the job with a message naming it. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl HtmlToPdfArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::HtmlToPdfParams, CliError> {
+        let body: docspring::models::HtmltoPdfRequest = runner.body("htmlToPdf", &self.data)?;
+        Ok(docspring::HtmlToPdfParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn html_to_pdf(runner: &Runner, args: HtmlToPdfArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.html_to_pdf(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct ImagesToPdfArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PNG and JPEG images, one per page, in order. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl ImagesToPdfArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::ImagesToPdfParams, CliError> {
+        let body: docspring::models::ImagesToPdfRequest = runner.body("imagesToPdf", &self.data)?;
+        Ok(docspring::ImagesToPdfParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn images_to_pdf(runner: &Runner, args: ImagesToPdfArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.images_to_pdf(params).await;
     runner.finish(result, None)
 }
 
@@ -2644,6 +3126,59 @@ async fn list_folders(runner: &Runner, args: ListFoldersArgs) -> CommandResult {
     params.limit.get_or_insert(100);
     let mut pages = crate::runner::Pages::new(table.rows);
     while let Some(cursor) = pages.add(client.list_folders(params.clone()).await)? {
+        params.cursor = Some(cursor);
+    }
+    runner.print(&pages.into_value(), Some(&table));
+    Ok(())
+}
+
+#[derive(Debug, Args)]
+pub struct ListJobsArgs {
+    #[arg(long, id = "operation", help = "Only list jobs that ran this tool", value_parser = crate::runner::EnumValueParser::new(docspring::models::JobOperationFilter::VALUES.iter().map(|value| value.as_str())).map(docspring::models::JobOperationFilter::from), value_name = "OPERATION")]
+    pub operation: Option<docspring::models::JobOperationFilter>,
+    #[arg(long, id = "limit", help = "How many items to return (1-100, default 50)", value_name = "LIMIT")]
+    pub limit: Option<i32>,
+    #[arg(
+        long,
+        id = "cursor",
+        help = "The previous page's `next_cursor`, to get the next page. It's the ID of that page's last item, so get the next page before you delete or change the items on this one",
+        value_name = "CURSOR"
+    )]
+    pub cursor: Option<String>,
+    #[arg(
+        long,
+        help = "Get every page: follow `next_cursor` to the last page and print all the items as one list",
+        long_help = "Get every page: follow `next_cursor` to the last page and print all the items as one list, \
+                     with `next_cursor` null. Each request asks for the most items a page can have, unless --limit \
+                     says how many. With --cursor, it starts from that page."
+    )]
+    pub all: bool,
+}
+
+impl ListJobsArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::ListJobsParams, CliError> {
+        Ok(docspring::ListJobsParams::builder()
+            .maybe_operation(self.operation)
+            .maybe_limit(self.limit)
+            .maybe_cursor(self.cursor)
+            .build())
+    }
+}
+
+async fn list_jobs(runner: &Runner, args: ListJobsArgs) -> CommandResult {
+    let all = args.all;
+    let mut params = args.into_params(runner)?;
+    let table = Table {
+        rows: "data",
+        columns: &["id", "operation", "state", "credits", "created_at"],
+    };
+    let client = runner.client().await?;
+    if !all {
+        return runner.finish(client.list_jobs(params).await, Some(&table));
+    }
+    params.limit.get_or_insert(100);
+    let mut pages = crate::runner::Pages::new(table.rows);
+    while let Some(cursor) = pages.add(client.list_jobs(params.clone()).await)? {
         params.cursor = Some(cursor);
     }
     runner.print(&pages.into_value(), Some(&table));
@@ -3072,6 +3607,43 @@ async fn list_webhooks(runner: &Runner, args: ListWebhooksArgs) -> CommandResult
 }
 
 #[derive(Debug, Args)]
+pub struct MarkdownToPdfArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "Markdown to convert to PDF, as `markdown` or as a file in `input` (one of them), with the page's settings. GitHub Flavored Markdown: tables, task lists, strikethrough and raw HTML. DocSpring's stylesheet for Markdown styles it, and your `css` is added after it. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl MarkdownToPdfArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::MarkdownToPdfParams, CliError> {
+        let body: docspring::models::MarkdownToPdfRequest = runner.body("markdownToPdf", &self.data)?;
+        Ok(docspring::MarkdownToPdfParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn markdown_to_pdf(runner: &Runner, args: MarkdownToPdfArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.markdown_to_pdf(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct MoveFolderArgs {
     #[arg(value_name = "FOLDER_ID", help = "The folder's ID", value_parser = crate::runner::path_segment)]
     pub folder_id: String,
@@ -3176,6 +3748,80 @@ impl OpenSupportTicketArgs {
 async fn open_support_ticket(runner: &Runner, args: OpenSupportTicketArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.open_support_ticket(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct PdfToImagesArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF, and how to render its pages. Each page becomes one image file, up to 100 pages a job. A submission's page images are free with POST /submissions/{submission_id}/generate_files. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl PdfToImagesArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::PdfToImagesParams, CliError> {
+        let body: docspring::models::PdftoImagesRequest = runner.body("pdfToImages", &self.data)?;
+        Ok(docspring::PdfToImagesParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn pdf_to_images(runner: &Runner, args: PdfToImagesArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.pdf_to_images(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct PdfToTextArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF whose text to extract into a .txt file. Scanned pages have no text (there's no OCR yet). As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl PdfToTextArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::PdfToTextParams, CliError> {
+        let body: docspring::models::PdftoTextRequest = runner.body("pdfToText", &self.data)?;
+        Ok(docspring::PdfToTextParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn pdf_to_text(runner: &Runner, args: PdfToTextArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.pdf_to_text(params).await;
     runner.finish(result, None)
 }
 
@@ -3402,6 +4048,43 @@ async fn restore_template_version(runner: &Runner, args: RestoreTemplateVersionA
 }
 
 #[derive(Debug, Args)]
+pub struct RotatePagesArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF, and the pages to rotate. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl RotatePagesArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::RotatePagesParams, CliError> {
+        let body: docspring::models::RotatePagesRequest = runner.body("rotatePages", &self.data)?;
+        Ok(docspring::RotatePagesParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn rotate_pages(runner: &Runner, args: RotatePagesArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.rotate_pages(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct SendAccountEmailActionTestEmailArgs {
     #[arg(value_name = "EMAIL_ACTION_ID", help = "The account email action's ID", value_parser = crate::runner::path_segment)]
     pub email_action_id: String,
@@ -3504,6 +4187,43 @@ impl SendSupportFeedbackArgs {
 async fn send_support_feedback(runner: &Runner, args: SendSupportFeedbackArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.send_support_feedback(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct SplitPdfArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF to split, and where to split it. A job makes at most 100 files. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl SplitPdfArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::SplitPdfParams, CliError> {
+        let body: docspring::models::SplitPdfRequest = runner.body("splitPdf", &self.data)?;
+        Ok(docspring::SplitPdfParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn split_pdf(runner: &Runner, args: SplitPdfArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.split_pdf(params).await;
     runner.finish(result, None)
 }
 
@@ -3999,5 +4719,42 @@ impl VerifyEmailDomainArgs {
 async fn verify_email_domain(runner: &Runner, args: VerifyEmailDomainArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.verify_email_domain(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct WatermarkPdfArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The PDF, and the text to put across its pages. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(long, id = "wait", help = "Wait until the job has run before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    pub wait: Option<bool>,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl WatermarkPdfArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::WatermarkPdfParams, CliError> {
+        let body: docspring::models::WatermarkPdfRequest = runner.body("watermarkPdf", &self.data)?;
+        Ok(docspring::WatermarkPdfParams::builder()
+            .body(body)
+            .maybe_wait(self.wait)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn watermark_pdf(runner: &Runner, args: WatermarkPdfArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.watermark_pdf(params).await;
     runner.finish(result, None)
 }

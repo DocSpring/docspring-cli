@@ -1,3 +1,10 @@
+### 1.3.0 [December 8, 2026]
+
+- New: `docspring slack-notifications` manages your account's Slack notifications, which post to a Slack channel when
+  a submission fails, a document is generated or someone signs, and `docspring templates slack-notifications` manages
+  one template's and its changes to the account's. Both have `send-test-message`. See
+  [Slack notifications](https://docspring.com/docs/template-editor/slack-notifications/).
+
 ### 1.2.0 [December 4, 2026]
 
 - New: `docspring jobs`, the PDF tools, which run on files you send, with no template. `jobs split-pdf`,

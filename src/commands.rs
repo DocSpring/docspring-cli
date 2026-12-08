@@ -76,6 +76,14 @@ pub enum ApiCommand {
         command: EmailDomainsCommand,
     },
     #[command(
+        name = "slack-notifications",
+        about = "Slack notifications that post for every template, or for the templates and folders they list"
+    )]
+    SlackNotifications {
+        #[command(subcommand)]
+        command: SlackNotificationsCommand,
+    },
+    #[command(
         name = "support",
         about = "Ask DocSpring's AI help a question, send feedback, and open and follow support tickets"
     )]
@@ -112,6 +120,7 @@ impl ApiCommand {
             ApiCommand::Webhooks { command } => command.run(runner).await,
             ApiCommand::EmailActions { command } => command.run(runner).await,
             ApiCommand::EmailDomains { command } => command.run(runner).await,
+            ApiCommand::SlackNotifications { command } => command.run(runner).await,
             ApiCommand::Support { command } => command.run(runner).await,
             ApiCommand::Auth { command } => command.run(runner).await,
             ApiCommand::Exports { command } => command.run(runner).await,
@@ -136,6 +145,14 @@ pub enum TemplatesCommand {
     EmailActions {
         #[command(subcommand)]
         command: TemplatesEmailActionsCommand,
+    },
+    #[command(
+        name = "slack-notifications",
+        about = "Post to a Slack channel when a template's submissions and signature requests change"
+    )]
+    SlackNotifications {
+        #[command(subcommand)]
+        command: TemplatesSlackNotificationsCommand,
     },
     #[command(
         name = "list",
@@ -247,6 +264,7 @@ impl TemplatesCommand {
             TemplatesCommand::Fields { command } => command.run(runner).await,
             TemplatesCommand::Previews { command } => command.run(runner).await,
             TemplatesCommand::EmailActions { command } => command.run(runner).await,
+            TemplatesCommand::SlackNotifications { command } => command.run(runner).await,
             TemplatesCommand::List(args) => list_templates(runner, args).await,
             TemplatesCommand::Get(args) => get_template(runner, args).await,
             TemplatesCommand::Create(args) => create_template(runner, args).await,
@@ -958,6 +976,128 @@ impl EmailActionsCommand {
     }
 }
 
+/// Post to a Slack channel when a template's submissions and signature requests change
+#[derive(Debug, Subcommand)]
+pub enum TemplatesSlackNotificationsCommand {
+    #[command(
+        name = "list",
+        about = "List Slack notifications",
+        long_about = "List Slack notifications\n\nReturns the Slack notifications of a template's draft, and your account's Slack notifications that post for it, newest first, one page at a time. Each one posts a message to a Slack channel for the events it lists. An account Slack notification (`template_id` null) shows the settings it posts with for this template, with the template's changes in `customization`. A Slack notification's webhook URL is never returned."
+    )]
+    List(ListSlackNotificationsArgs),
+    #[command(
+        name = "create",
+        about = "Create a Slack notification",
+        long_about = "Create a Slack notification\n\nAdds a Slack notification to a template's draft. From then on, it posts a message to `webhook_url` for each of its `events`: a document that's generated, a submission that fails, or a signature request that's sent, opened, signed or declined. Each event has a default message, and `messages` replaces any of them with your own. Create an incoming webhook URL in Slack for the channel. To post for many templates, create an account Slack notification instead (`POST /slack_notifications`)."
+    )]
+    Create(CreateSlackNotificationArgs),
+    #[command(
+        name = "get",
+        about = "Get a Slack notification",
+        long_about = "Get a Slack notification\n\nReturns one of a template's Slack notifications, with its settings and whether its messages are failing. Its webhook URL is never returned."
+    )]
+    Get(GetSlackNotificationArgs),
+    #[command(
+        name = "update",
+        about = "Update a Slack notification",
+        long_about = "Update a Slack notification\n\nChanges a Slack notification's settings. Properties left out keep their values. Set `enabled` to false to stop its messages, or to true to turn it back on after DocSpring turned it off. Send a new `webhook_url` to post to another channel."
+    )]
+    Update(UpdateSlackNotificationArgs),
+    #[command(
+        name = "delete",
+        about = "Delete a Slack notification",
+        long_about = "Delete a Slack notification\n\nDeletes a Slack notification. Messages it has already queued aren't posted. Submissions keep the record of the messages it posted."
+    )]
+    Delete(DeleteSlackNotificationArgs),
+    #[command(
+        name = "customize",
+        about = "Customize an account Slack notification for a template",
+        long_about = "Customize an account Slack notification for a template\n\nChanges one of your account's Slack notifications for this template only, replacing any changes the template had. Each setting you send is changed for this template, and the ones you leave out follow the account Slack notification, including later changes to it. A template's `messages` replace the account's event by event. Set `enabled` to false to stop it posting for this template. It posts to the same channel: for another channel, create a Slack notification on the template."
+    )]
+    Customize(UpdateSlackNotificationCustomizationArgs),
+    #[command(
+        name = "reset-customization",
+        about = "Reset an account Slack notification's customization",
+        long_about = "Reset an account Slack notification's customization\n\nRemoves the template's changes to one of your account's Slack notifications: it posts for this template as it is, and again if the template had turned it off."
+    )]
+    ResetCustomization(DeleteSlackNotificationCustomizationArgs),
+    #[command(
+        name = "send-test-message",
+        about = "Send a test Slack message",
+        long_about = "Send a test Slack message\n\nPosts a test message to the Slack notification's channel now, so you can check that it arrives. The message says it's a test, names the API token's user and lists the events the Slack notification posts for this template. It isn't recorded on any submission, and a test that fails doesn't count against the Slack notification.\n\nAn app connected with OAuth can only send a test message for a Slack notification it created. You can send 20 test messages an hour."
+    )]
+    SendTestMessage(SendSlackNotificationTestMessageArgs),
+}
+
+impl TemplatesSlackNotificationsCommand {
+    pub async fn run(self, runner: &Runner) -> CommandResult {
+        match self {
+            TemplatesSlackNotificationsCommand::List(args) => list_slack_notifications(runner, args).await,
+            TemplatesSlackNotificationsCommand::Create(args) => create_slack_notification(runner, args).await,
+            TemplatesSlackNotificationsCommand::Get(args) => get_slack_notification(runner, args).await,
+            TemplatesSlackNotificationsCommand::Update(args) => update_slack_notification(runner, args).await,
+            TemplatesSlackNotificationsCommand::Delete(args) => delete_slack_notification(runner, args).await,
+            TemplatesSlackNotificationsCommand::Customize(args) => update_slack_notification_customization(runner, args).await,
+            TemplatesSlackNotificationsCommand::ResetCustomization(args) => delete_slack_notification_customization(runner, args).await,
+            TemplatesSlackNotificationsCommand::SendTestMessage(args) => send_slack_notification_test_message(runner, args).await,
+        }
+    }
+}
+
+/// Slack notifications that post for every template, or for the templates and folders they list
+#[derive(Debug, Subcommand)]
+pub enum SlackNotificationsCommand {
+    #[command(
+        name = "list",
+        about = "List account Slack notifications",
+        long_about = "List account Slack notifications\n\nReturns your account's Slack notifications, newest first, one page at a time. Each one posts a message to a Slack channel for the events it lists, for every template or for the templates and folders it lists. A template's own Slack notifications are listed with the template (`GET /templates/{template_id}/slack_notifications`). A Slack notification's webhook URL is never returned."
+    )]
+    List(ListAccountSlackNotificationsArgs),
+    #[command(
+        name = "create",
+        about = "Create an account Slack notification",
+        long_about = "Create an account Slack notification\n\nAdds a Slack notification to your account. It posts a message to `webhook_url` for each of its `events`, for every template, or only for the templates in `template_ids` and the templates in the folders in `folder_ids` (and the folders inside them). Each template can turn it off or change its settings for that template only (`PUT /templates/{template_id}/slack_notifications/{slack_notification_id}/customization`). Create an incoming webhook URL in Slack for the channel, or choose the channel with Add to Slack in the dashboard."
+    )]
+    Create(CreateAccountSlackNotificationArgs),
+    #[command(
+        name = "get",
+        about = "Get an account Slack notification",
+        long_about = "Get an account Slack notification\n\nReturns one of your account's Slack notifications, with its settings and whether its messages are failing. Its webhook URL is never returned."
+    )]
+    Get(GetAccountSlackNotificationArgs),
+    #[command(
+        name = "update",
+        about = "Update an account Slack notification",
+        long_about = "Update an account Slack notification\n\nChanges one of your account's Slack notifications. Properties left out keep their values. Its templates' customizations keep their own changes, and follow the rest. Set `enabled` to false to stop its messages for every template, or to true to turn it back on after DocSpring turned it off. Send a new `webhook_url` to post to another channel."
+    )]
+    Update(UpdateAccountSlackNotificationArgs),
+    #[command(
+        name = "delete",
+        about = "Delete an account Slack notification",
+        long_about = "Delete an account Slack notification\n\nDeletes one of your account's Slack notifications, with every template's customization of it. Messages it has already queued aren't posted. Submissions keep the record of the messages it posted."
+    )]
+    Delete(DeleteAccountSlackNotificationArgs),
+    #[command(
+        name = "send-test-message",
+        about = "Send a test message for an account Slack notification",
+        long_about = "Send a test message for an account Slack notification\n\nPosts a test message to the account Slack notification's channel now, so you can check that it arrives. The message says it's a test, names the API token's user and lists the events the Slack notification posts. It isn't recorded on any submission, and a test that fails doesn't count against the Slack notification.\n\nAn app connected with OAuth can only send a test message for a Slack notification it created. You can send 20 test messages an hour."
+    )]
+    SendTestMessage(SendAccountSlackNotificationTestMessageArgs),
+}
+
+impl SlackNotificationsCommand {
+    pub async fn run(self, runner: &Runner) -> CommandResult {
+        match self {
+            SlackNotificationsCommand::List(args) => list_account_slack_notifications(runner, args).await,
+            SlackNotificationsCommand::Create(args) => create_account_slack_notification(runner, args).await,
+            SlackNotificationsCommand::Get(args) => get_account_slack_notification(runner, args).await,
+            SlackNotificationsCommand::Update(args) => update_account_slack_notification(runner, args).await,
+            SlackNotificationsCommand::Delete(args) => delete_account_slack_notification(runner, args).await,
+            SlackNotificationsCommand::SendTestMessage(args) => send_account_slack_notification_test_message(runner, args).await,
+        }
+    }
+}
+
 /// Add the domains email actions send from, and check their DNS records
 #[derive(Debug, Subcommand)]
 pub enum EmailDomainsCommand {
@@ -1326,6 +1466,40 @@ async fn create_account_email_action(runner: &Runner, args: CreateAccountEmailAc
 }
 
 #[derive(Debug, Args)]
+pub struct CreateAccountSlackNotificationArgs {
+    #[arg(
+        long,
+        id = "data",
+        help = "The account Slack notification to create. Properties left out get their defaults, and it posts for every template unless it lists `template_ids` or `folder_ids`. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl CreateAccountSlackNotificationArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::CreateAccountSlackNotificationParams, CliError> {
+        let body: docspring::models::CreateAccountSlackNotificationRequest = runner.body("createAccountSlackNotification", &self.data)?;
+        Ok(docspring::CreateAccountSlackNotificationParams::builder()
+            .body(body)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn create_account_slack_notification(runner: &Runner, args: CreateAccountSlackNotificationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.create_account_slack_notification(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct CreateCombinedPdfArgs {
     #[arg(
         long,
@@ -1576,6 +1750,43 @@ impl CreateSignatureRequestTokenArgs {
 async fn create_signature_request_token(runner: &Runner, args: CreateSignatureRequestTokenArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.create_signature_request_token(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct CreateSlackNotificationArgs {
+    #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
+    pub template_id: String,
+    #[arg(
+        long,
+        id = "data",
+        help = "The Slack notification to create. Properties left out get their defaults. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl CreateSlackNotificationArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::CreateSlackNotificationParams, CliError> {
+        let body: docspring::models::CreateSlackNotificationRequest = runner.body("createSlackNotification", &self.data)?;
+        Ok(docspring::CreateSlackNotificationParams::builder()
+            .template_id(self.template_id)
+            .body(body)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn create_slack_notification(runner: &Runner, args: CreateSlackNotificationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.create_slack_notification(params).await;
     runner.finish(result, None)
 }
 
@@ -1846,6 +2057,34 @@ async fn delete_account_email_action(runner: &Runner, args: DeleteAccountEmailAc
 }
 
 #[derive(Debug, Args)]
+pub struct DeleteAccountSlackNotificationArgs {
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The account Slack notification's ID", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl DeleteAccountSlackNotificationArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::DeleteAccountSlackNotificationParams, CliError> {
+        Ok(docspring::DeleteAccountSlackNotificationParams::builder()
+            .slack_notification_id(self.slack_notification_id)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn delete_account_slack_notification(runner: &Runner, args: DeleteAccountSlackNotificationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.delete_account_slack_notification(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct DeleteCustomFileArgs {
     #[arg(value_name = "CUSTOM_FILE_ID", help = "The custom file's ID", value_parser = crate::runner::path_segment)]
     pub custom_file_id: String,
@@ -2016,6 +2255,68 @@ impl DeleteJobArgs {
 async fn delete_job(runner: &Runner, args: DeleteJobArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.delete_job(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct DeleteSlackNotificationArgs {
+    #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
+    pub template_id: String,
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The Slack notification's ID", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl DeleteSlackNotificationArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::DeleteSlackNotificationParams, CliError> {
+        Ok(docspring::DeleteSlackNotificationParams::builder()
+            .template_id(self.template_id)
+            .slack_notification_id(self.slack_notification_id)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn delete_slack_notification(runner: &Runner, args: DeleteSlackNotificationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.delete_slack_notification(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct DeleteSlackNotificationCustomizationArgs {
+    #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
+    pub template_id: String,
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The ID of one of your account's Slack notifications that posts for the template", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl DeleteSlackNotificationCustomizationArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::DeleteSlackNotificationCustomizationParams, CliError> {
+        Ok(docspring::DeleteSlackNotificationCustomizationParams::builder()
+            .template_id(self.template_id)
+            .slack_notification_id(self.slack_notification_id)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn delete_slack_notification_customization(runner: &Runner, args: DeleteSlackNotificationCustomizationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.delete_slack_notification_customization(params).await;
     runner.finish(result, None)
 }
 
@@ -2339,6 +2640,26 @@ async fn get_account_email_action(runner: &Runner, args: GetAccountEmailActionAr
 }
 
 #[derive(Debug, Args)]
+pub struct GetAccountSlackNotificationArgs {
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The account Slack notification's ID", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+}
+
+impl GetAccountSlackNotificationArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::GetAccountSlackNotificationParams, CliError> {
+        Ok(docspring::GetAccountSlackNotificationParams::builder()
+            .slack_notification_id(self.slack_notification_id)
+            .build())
+    }
+}
+
+async fn get_account_slack_notification(runner: &Runner, args: GetAccountSlackNotificationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.get_account_slack_notification(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct GetCombinedPdfArgs {
     #[arg(value_name = "COMBINED_PDF_ID", help = "The combined PDF's ID", value_parser = crate::runner::path_segment)]
     pub combined_pdf_id: String,
@@ -2476,6 +2797,29 @@ impl GetSignatureRequestArgs {
 async fn get_signature_request(runner: &Runner, args: GetSignatureRequestArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.get_signature_request(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct GetSlackNotificationArgs {
+    #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
+    pub template_id: String,
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The Slack notification's ID", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+}
+
+impl GetSlackNotificationArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::GetSlackNotificationParams, CliError> {
+        Ok(docspring::GetSlackNotificationParams::builder()
+            .template_id(self.template_id)
+            .slack_notification_id(self.slack_notification_id)
+            .build())
+    }
+}
+
+async fn get_slack_notification(runner: &Runner, args: GetSlackNotificationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.get_slack_notification(params).await;
     runner.finish(result, None)
 }
 
@@ -2872,6 +3216,56 @@ async fn list_account_email_actions(runner: &Runner, args: ListAccountEmailActio
 }
 
 #[derive(Debug, Args)]
+pub struct ListAccountSlackNotificationsArgs {
+    #[arg(long, id = "limit", help = "How many items to return (1-100, default 50)", value_name = "LIMIT")]
+    pub limit: Option<i32>,
+    #[arg(
+        long,
+        id = "cursor",
+        help = "The previous page's `next_cursor`, to get the next page. It's the ID of that page's last item, so get the next page before you delete or change the items on this one",
+        value_name = "CURSOR"
+    )]
+    pub cursor: Option<String>,
+    #[arg(
+        long,
+        help = "Get every page: follow `next_cursor` to the last page and print all the items as one list",
+        long_help = "Get every page: follow `next_cursor` to the last page and print all the items as one list, \
+                     with `next_cursor` null. Each request asks for the most items a page can have, unless --limit \
+                     says how many. With --cursor, it starts from that page."
+    )]
+    pub all: bool,
+}
+
+impl ListAccountSlackNotificationsArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::ListAccountSlackNotificationsParams, CliError> {
+        Ok(docspring::ListAccountSlackNotificationsParams::builder()
+            .maybe_limit(self.limit)
+            .maybe_cursor(self.cursor)
+            .build())
+    }
+}
+
+async fn list_account_slack_notifications(runner: &Runner, args: ListAccountSlackNotificationsArgs) -> CommandResult {
+    let all = args.all;
+    let mut params = args.into_params(runner)?;
+    let table = Table {
+        rows: "data",
+        columns: &["id", "name", "enabled", "channel", "events"],
+    };
+    let client = runner.client().await?;
+    if !all {
+        return runner.finish(client.list_account_slack_notifications(params).await, Some(&table));
+    }
+    params.limit.get_or_insert(100);
+    let mut pages = crate::runner::Pages::new(table.rows);
+    while let Some(cursor) = pages.add(client.list_account_slack_notifications(params.clone()).await)? {
+        params.cursor = Some(cursor);
+    }
+    runner.print(&pages.into_value(), Some(&table));
+    Ok(())
+}
+
+#[derive(Debug, Args)]
 pub struct ListCombinedPdfsArgs {
     #[arg(long, id = "limit", help = "How many items to return (1-100, default 50)", value_name = "LIMIT")]
     pub limit: Option<i32>,
@@ -3179,6 +3573,59 @@ async fn list_jobs(runner: &Runner, args: ListJobsArgs) -> CommandResult {
     params.limit.get_or_insert(100);
     let mut pages = crate::runner::Pages::new(table.rows);
     while let Some(cursor) = pages.add(client.list_jobs(params.clone()).await)? {
+        params.cursor = Some(cursor);
+    }
+    runner.print(&pages.into_value(), Some(&table));
+    Ok(())
+}
+
+#[derive(Debug, Args)]
+pub struct ListSlackNotificationsArgs {
+    #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
+    pub template_id: String,
+    #[arg(long, id = "limit", help = "How many items to return (1-100, default 50)", value_name = "LIMIT")]
+    pub limit: Option<i32>,
+    #[arg(
+        long,
+        id = "cursor",
+        help = "The previous page's `next_cursor`, to get the next page. It's the ID of that page's last item, so get the next page before you delete or change the items on this one",
+        value_name = "CURSOR"
+    )]
+    pub cursor: Option<String>,
+    #[arg(
+        long,
+        help = "Get every page: follow `next_cursor` to the last page and print all the items as one list",
+        long_help = "Get every page: follow `next_cursor` to the last page and print all the items as one list, \
+                     with `next_cursor` null. Each request asks for the most items a page can have, unless --limit \
+                     says how many. With --cursor, it starts from that page."
+    )]
+    pub all: bool,
+}
+
+impl ListSlackNotificationsArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::ListSlackNotificationsParams, CliError> {
+        Ok(docspring::ListSlackNotificationsParams::builder()
+            .template_id(self.template_id)
+            .maybe_limit(self.limit)
+            .maybe_cursor(self.cursor)
+            .build())
+    }
+}
+
+async fn list_slack_notifications(runner: &Runner, args: ListSlackNotificationsArgs) -> CommandResult {
+    let all = args.all;
+    let mut params = args.into_params(runner)?;
+    let table = Table {
+        rows: "data",
+        columns: &["id", "name", "enabled", "channel", "events"],
+    };
+    let client = runner.client().await?;
+    if !all {
+        return runner.finish(client.list_slack_notifications(params).await, Some(&table));
+    }
+    params.limit.get_or_insert(100);
+    let mut pages = crate::runner::Pages::new(table.rows);
+    while let Some(cursor) = pages.add(client.list_slack_notifications(params.clone()).await)? {
         params.cursor = Some(cursor);
     }
     runner.print(&pages.into_value(), Some(&table));
@@ -4126,6 +4573,34 @@ async fn send_account_email_action_test_email(runner: &Runner, args: SendAccount
 }
 
 #[derive(Debug, Args)]
+pub struct SendAccountSlackNotificationTestMessageArgs {
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The account Slack notification's ID", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl SendAccountSlackNotificationTestMessageArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::SendAccountSlackNotificationTestMessageParams, CliError> {
+        Ok(docspring::SendAccountSlackNotificationTestMessageParams::builder()
+            .slack_notification_id(self.slack_notification_id)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn send_account_slack_notification_test_message(runner: &Runner, args: SendAccountSlackNotificationTestMessageArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.send_account_slack_notification_test_message(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct SendEmailActionTestEmailArgs {
     #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
     pub template_id: String,
@@ -4153,6 +4628,37 @@ impl SendEmailActionTestEmailArgs {
 async fn send_email_action_test_email(runner: &Runner, args: SendEmailActionTestEmailArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.send_email_action_test_email(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct SendSlackNotificationTestMessageArgs {
+    #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
+    pub template_id: String,
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The Slack notification's ID", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl SendSlackNotificationTestMessageArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::SendSlackNotificationTestMessageParams, CliError> {
+        Ok(docspring::SendSlackNotificationTestMessageParams::builder()
+            .template_id(self.template_id)
+            .slack_notification_id(self.slack_notification_id)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn send_slack_notification_test_message(runner: &Runner, args: SendSlackNotificationTestMessageArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.send_slack_notification_test_message(params).await;
     runner.finish(result, None)
 }
 
@@ -4273,6 +4779,43 @@ async fn update_account_email_action(runner: &Runner, args: UpdateAccountEmailAc
 }
 
 #[derive(Debug, Args)]
+pub struct UpdateAccountSlackNotificationArgs {
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The account Slack notification's ID", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+    #[arg(
+        long,
+        id = "data",
+        help = "The settings to change. Properties left out keep their values. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl UpdateAccountSlackNotificationArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::UpdateAccountSlackNotificationParams, CliError> {
+        let body: docspring::models::UpdateAccountSlackNotificationRequest = runner.body("updateAccountSlackNotification", &self.data)?;
+        Ok(docspring::UpdateAccountSlackNotificationParams::builder()
+            .slack_notification_id(self.slack_notification_id)
+            .body(body)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn update_account_slack_notification(runner: &Runner, args: UpdateAccountSlackNotificationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.update_account_slack_notification(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct UpdateEmailActionArgs {
     #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
     pub template_id: String,
@@ -4386,6 +4929,86 @@ impl UpdateSignatureRequestArgs {
 async fn update_signature_request(runner: &Runner, args: UpdateSignatureRequestArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.update_signature_request(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateSlackNotificationArgs {
+    #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
+    pub template_id: String,
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The Slack notification's ID", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+    #[arg(
+        long,
+        id = "data",
+        help = "The settings to change. Properties left out keep their values. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl UpdateSlackNotificationArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::UpdateSlackNotificationParams, CliError> {
+        let body: docspring::models::UpdateSlackNotificationRequest = runner.body("updateSlackNotification", &self.data)?;
+        Ok(docspring::UpdateSlackNotificationParams::builder()
+            .template_id(self.template_id)
+            .slack_notification_id(self.slack_notification_id)
+            .body(body)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn update_slack_notification(runner: &Runner, args: UpdateSlackNotificationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.update_slack_notification(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct UpdateSlackNotificationCustomizationArgs {
+    #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
+    pub template_id: String,
+    #[arg(value_name = "SLACK_NOTIFICATION_ID", help = "The ID of one of your account's Slack notifications that posts for the template", value_parser = crate::runner::path_segment)]
+    pub slack_notification_id: String,
+    #[arg(
+        long,
+        id = "data",
+        help = "The template's changes to the account Slack notification, replacing any it had. Each setting you send is changed for this template, and the ones you leave out follow the account Slack notification. `enabled: false` stops it posting for this template; left out, it posts. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl UpdateSlackNotificationCustomizationArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::UpdateSlackNotificationCustomizationParams, CliError> {
+        let body: docspring::models::UpdateSlackNotificationCustomizationRequest = runner.body("updateSlackNotificationCustomization", &self.data)?;
+        Ok(docspring::UpdateSlackNotificationCustomizationParams::builder()
+            .template_id(self.template_id)
+            .slack_notification_id(self.slack_notification_id)
+            .body(body)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn update_slack_notification_customization(runner: &Runner, args: UpdateSlackNotificationCustomizationArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.update_slack_notification_customization(params).await;
     runner.finish(result, None)
 }
 

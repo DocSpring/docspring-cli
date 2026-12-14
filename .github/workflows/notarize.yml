@@ -26,6 +26,28 @@ jobs:
           pattern: artifacts-build-local-*-apple-darwin
           path: builds/
           merge-multiple: true
+      # The release's first run of a built binary: it starts, says the release's version and writes a completion script
+      # (the runner is Apple silicon, so the aarch64 build; the e2e tests in DocSpring's monorepo run every command)
+      - name: Smoke test the Apple silicon binary
+        env:
+          PLAN: ${{ inputs.plan }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r '.releases[] | select(.app_name == "docspring-cli") | .app_version' <<< "$PLAN")
+          if [ -z "$version" ]; then
+            echo "::error::The release plan has no docspring-cli release"
+            exit 1
+          fi
+          mkdir -p smoke
+          tar -xJf builds/docspring-cli-aarch64-apple-darwin.tar.xz -C smoke
+          binary=smoke/docspring-cli-aarch64-apple-darwin/docspring
+          reported=$("$binary" --version)
+          if [ "$reported" != "docspring $version" ]; then
+            echo "::error::The binary says '$reported', not 'docspring $version'"
+            exit 1
+          fi
+          "$binary" completions zsh | grep -q '^#compdef docspring'
+          echo "$reported runs"
       - name: Notarize
         env:
           APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}

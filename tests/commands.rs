@@ -157,6 +157,7 @@ fn submission(state: &str, base: &str, file_key: &str, permanent_only: bool) -> 
         "processed_at": null, "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
         "has_password": false, "signature_requests": [], "signing_order": "parallel", "actions": [],
         "truncated_text": {}, "output_formats": ["pdf"], "preview_generated_at": null,
+        "cancelled_at": null, "cancellation_reason": null,
     })
 }
 

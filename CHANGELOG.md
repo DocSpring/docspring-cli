@@ -1,3 +1,13 @@
+### 1.4.0 [December 14, 2026]
+
+- Fix: a field's `shape_border_color` can be null. A shape whose border was cleared in the template editor, which is
+  drawn with no border, was listed with the default blue border color (`4A90E2`). `docspring templates fields update`,
+  `docspring templates fields add` and a submission's field overrides take null to clear it.
+- XFA Forms (templates filled as Adobe Acrobat Reader fills them): `docspring templates upload` makes one from a PDF
+  holding a dynamic XFA form, and `docspring templates create` with `"template_type": "xfa_form"` from a static one.
+- New: `docspring submissions cancel` cancels a submission's signature requests before everyone has signed, and
+  `docspring signature-requests send` emails a signer their signing link again.
+
 ### 1.3.0 [December 8, 2026]
 
 - New: `docspring slack-notifications` manages your account's Slack notifications, which post to a Slack channel when

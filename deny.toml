@@ -1,0 +1,48 @@
+# cargo-deny's policy for the CLI (api_clients/scripts/cli/check, in the CLI's SDK e2e run). The CLI's
+# binaries go to customers, so every crate in them must be permissively licensed (AGENTS.md, "No paid or commercial
+# libraries, and no GPL or AGPL code") and free of known vulnerabilities.
+
+[graph]
+all-features = true
+
+[advisories]
+# Unmaintained crates are reported too. An advisory that doesn't apply goes in `ignore` with its reason, and
+# api_clients/scripts/cli/check fails when an ignored advisory no longer matches a crate (`-D advisory-not-detected`).
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+  # zbus 6 merged these crates into itself. keyring's Linux store (zbus-secret-service-keyring-store 1.0.1) still
+  # needs zbus 5 through secret-service 5; drop these when a keyring store on secret-service 6 is out.
+  { id = "RUSTSEC-2026-0370", reason = "zvariant: merged into zbus 6, which keyring's Linux store doesn't use yet" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names: merged into zbus 6, which keyring's Linux store doesn't use yet" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: merged into zbus 6, which keyring's Linux store doesn't use yet" },
+  # The Rust SDK's models are chrono types (OpenAPI Generator's Rust template), so replacing it is an SDK major:
+  # Shortcut 9698
+  { id = "RUSTSEC-2026-0543", reason = "chrono: the Rust SDK's public models use it; replacing it is an SDK major" },
+]
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# The local SDK patch in clients/cli/.cargo/config.toml makes `docspring` a path dependency in the e2e run
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

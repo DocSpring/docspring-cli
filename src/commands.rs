@@ -18,7 +18,7 @@ pub enum ApiCommand {
     },
     #[command(
         name = "submissions",
-        about = "Create submissions (filled PDFs and Word documents), and get, list, download and expire them"
+        about = "Create submissions (filled PDFs and Word documents), and get, list, download, cancel and expire them"
     )]
     Submissions {
         #[command(subcommand)]
@@ -52,7 +52,10 @@ pub enum ApiCommand {
         #[command(subcommand)]
         command: FoldersCommand,
     },
-    #[command(name = "signature-requests", about = "Read and update the requests for signatures on submissions")]
+    #[command(
+        name = "signature-requests",
+        about = "Read and update the requests for signatures on submissions, and email signers their links"
+    )]
     SignatureRequests {
         #[command(subcommand)]
         command: SignatureRequestsCommand,
@@ -359,7 +362,7 @@ impl TemplatesPreviewsCommand {
     }
 }
 
-/// Create submissions (filled PDFs and Word documents), and get, list, download and expire them
+/// Create submissions (filled PDFs and Word documents), and get, list, download, cancel and expire them
 #[derive(Debug, Subcommand)]
 pub enum SubmissionsCommand {
     #[command(name = "batches", about = "Create up to 50 submissions in one request")]
@@ -369,8 +372,8 @@ pub enum SubmissionsCommand {
     },
     #[command(
         name = "create",
-        about = "Generate a PDF",
-        long_about = "Generate a PDF\n\nCreates a submission: fills in a template with your data and generates a PDF. The PDF is generated in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /submissions/{submission_id} until `state` isn't `pending`.\n\nData that doesn't match the template's fields returns a 422 with an `invalid_data` error. The submission is still saved, with its errors, so you can find it in DocSpring: the error's `submission_id` is its ID.\n\nWith `signature_requests`, the PDF is generated once everyone has signed. DocSpring emails each signer a link to sign, unless `send_email` is false, and can send reminders and the completed document."
+        about = "Create a submission",
+        long_about = "Create a submission\n\nCreates a submission: fills in a template with your data and makes its document, a PDF, or a Word template's Word document or OpenDocument file (`output_formats`). It's made in the background: on sync.api hosts the request waits for it (unless you pass `wait=false`), otherwise poll GET /submissions/{submission_id} until `state` isn't `pending`.\n\nData that doesn't match the template's fields returns a 422 with an `invalid_data` error. The submission is still saved, with its errors, so you can find it in DocSpring: the error's `submission_id` is its ID.\n\nWith `signature_requests`, the document is made once everyone has signed. DocSpring emails each signer a link to sign, unless `send_email` is false, and can send reminders and the completed document."
     )]
     Create(CreateSubmissionArgs),
     #[command(
@@ -398,6 +401,12 @@ pub enum SubmissionsCommand {
     )]
     Expire(ExpireSubmissionArgs),
     #[command(
+        name = "cancel",
+        about = "Cancel a submission's signature requests",
+        long_about = "Cancel a submission's signature requests\n\nCancels a submission's signature requests while a signer is still to finish. It's final: the submission's `state` becomes `cancelled`, no PDF is generated and no credits are used. Signing links say the request was cancelled, and each signer DocSpring had emailed a link gets an email, with your `reason` if you give one.\n\nA submission whose signers have all finished can't be cancelled, nor one that was declined or has expired."
+    )]
+    Cancel(CancelSubmissionArgs),
+    #[command(
         name = "generate-files",
         about = "Generate more files",
         long_about = "Generate more files\n\nAdds formats to a processed submission's files, in the background, without using credits again: `pdf`, the PDF of a Word template's submission that made only its Word document (converted from that document), `docx`, the Word document of a Word template's submission that made only its PDF (made again from its data and the template version it used), `odt`, a Word template's submission's OpenDocument file (converted from its Word document, or from one made again when it didn't keep one), and `png`, a PNG image of each page of the PDF (up to 100 pages), which makes the PDF first when the submission doesn't have one. To make them with the submission, add them to `output_formats` when you create it.\n\nEach new file is listed in `files` while it's made: on sync.api hosts the request waits for them (unless you pass `wait=false`), otherwise poll GET /submissions/{submission_id} until none of their `state` is `pending`. A file that couldn't be made has the state `error` and an `error_message`, and the submission stays processed. Asking for a format the submission already has (or is making) changes nothing."
@@ -422,6 +431,7 @@ impl SubmissionsCommand {
             SubmissionsCommand::List(args) => list_submissions(runner, args).await,
             SubmissionsCommand::Get(args) => get_submission(runner, args).await,
             SubmissionsCommand::Expire(args) => expire_submission(runner, args).await,
+            SubmissionsCommand::Cancel(args) => cancel_submission(runner, args).await,
             SubmissionsCommand::GenerateFiles(args) => generate_submission_files(runner, args).await,
             SubmissionsCommand::GeneratePreview(args) => generate_submission_preview(runner, args).await,
             SubmissionsCommand::Download(args) => crate::download::download(runner, args).await,
@@ -434,8 +444,8 @@ impl SubmissionsCommand {
 pub enum SubmissionsBatchesCommand {
     #[command(
         name = "create",
-        about = "Generate PDFs in a batch",
-        long_about = "Generate PDFs in a batch\n\nCreates up to 50 submissions in one request, from one template or several. The PDFs are only generated when every submission is valid. On sync.api hosts the request waits until every PDF has been generated (unless you pass `wait=false`), otherwise poll GET /submissions/batches/{submission_batch_id} until `processed_at` is set.\n\nWhen any submission is invalid, nothing is generated and the request returns a 422. Submissions whose data doesn't match their template's fields are still saved with their errors (an `invalid_data` error, with each one's `submission_id` in its details), so you can find them in DocSpring. The other submissions aren't saved."
+        about = "Create a submission batch",
+        long_about = "Create a submission batch\n\nCreates up to 50 submissions in one request, from one template or several. Their documents (PDFs, or Word templates' Word documents or OpenDocument files) are only made when every submission is valid. On sync.api hosts the request waits until every one has been made (unless you pass `wait=false`), otherwise poll GET /submissions/batches/{submission_batch_id} until `processed_at` is set.\n\nWhen any submission is invalid, nothing is generated and the request returns a 422. Submissions whose data doesn't match their template's fields are still saved with their errors (an `invalid_data` error, with each one's `submission_id` in its details), so you can find them in DocSpring. The other submissions aren't saved."
     )]
     Create(CreateSubmissionBatchArgs),
     #[command(
@@ -735,7 +745,7 @@ impl FoldersCommand {
     }
 }
 
-/// Read and update the requests for signatures on submissions
+/// Read and update the requests for signatures on submissions, and email signers their links
 #[derive(Debug, Subcommand)]
 pub enum SignatureRequestsCommand {
     #[command(name = "events", about = "Record what happened on a signature request in your own signing flow")]
@@ -757,9 +767,15 @@ pub enum SignatureRequestsCommand {
     #[command(
         name = "update",
         about = "Update a signature request",
-        long_about = "Update a signature request\n\nChanges a pending signature request's metadata, or how your app authenticated the person (for the audit trail). Once the person has opened it, only its metadata can be changed, and a completed or declined signature request can't be changed."
+        long_about = "Update a signature request\n\nChanges a pending signature request: the person's name or email address, its metadata, or how your app authenticated the person (for the audit trail). Once the person has opened it, only the name, the email address and the metadata can be changed, and a completed or declined signature request can't be changed.\n\nA new email address (not only a change of case) stops every signing link made for the old one. When DocSpring had emailed the person their link, it emails the new address a fresh one."
     )]
     Update(UpdateSignatureRequestArgs),
+    #[command(
+        name = "send",
+        about = "Send a signature request",
+        long_about = "Send a signature request\n\nEmails the person their signing link, for the first time or again. Every email has a fresh link, which works for 7 days. For a submission whose signers DocSpring emails (created with `send_email`), and a signature request that's pending, has an email address and whose turn has come when the signers sign in order.\n\nA person can be sent their link once every 10 minutes: a sooner request gets a 429 with a `Retry-After` header. The email counts toward the account's daily limit."
+    )]
+    Send(SendSignatureRequestArgs),
 }
 
 impl SignatureRequestsCommand {
@@ -769,6 +785,7 @@ impl SignatureRequestsCommand {
             SignatureRequestsCommand::Tokens { command } => command.run(runner).await,
             SignatureRequestsCommand::Get(args) => get_signature_request(runner, args).await,
             SignatureRequestsCommand::Update(args) => update_signature_request(runner, args).await,
+            SignatureRequestsCommand::Send(args) => send_signature_request(runner, args).await,
         }
     }
 }
@@ -1354,6 +1371,43 @@ impl AskSupportHelpArgs {
 async fn ask_support_help(runner: &Runner, args: AskSupportHelpArgs) -> CommandResult {
     let params = args.into_params(runner)?;
     let result = runner.client().await?.ask_support_help(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
+pub struct CancelSubmissionArgs {
+    #[arg(value_name = "SUBMISSION_ID", help = "The submission's ID", value_parser = crate::runner::path_segment)]
+    pub submission_id: String,
+    #[arg(
+        long,
+        id = "data",
+        help = "Why the signature requests are cancelled. The body can be left out. As JSON: the JSON itself, @ and a file name to read a file (@data.json), or - to read standard input",
+        value_name = "JSON"
+    )]
+    pub data: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl CancelSubmissionArgs {
+    pub fn into_params(self, runner: &Runner) -> Result<docspring::CancelSubmissionParams, CliError> {
+        let body: docspring::models::CancelSubmissionRequest = runner.body("cancelSubmission", &self.data)?;
+        Ok(docspring::CancelSubmissionParams::builder()
+            .submission_id(self.submission_id)
+            .body(body)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn cancel_submission(runner: &Runner, args: CancelSubmissionArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.cancel_submission(params).await;
     runner.finish(result, None)
 }
 
@@ -4632,6 +4686,34 @@ async fn send_email_action_test_email(runner: &Runner, args: SendEmailActionTest
 }
 
 #[derive(Debug, Args)]
+pub struct SendSignatureRequestArgs {
+    #[arg(value_name = "SIGNATURE_REQUEST_ID", help = "The signature request's ID", value_parser = crate::runner::path_segment)]
+    pub signature_request_id: String,
+    #[arg(
+        long,
+        id = "idempotency_key",
+        help = "A key of your own, such as a UUID, that makes it safe to send this request again: for 24 hours, DocSpring answers a request with the same key from the same API token with the first request's response (and an `Idempotent-Replayed: true` header) instead of processing it again. Send a new key with each new request, and the same key each time you send the same request again, such as after a timeout, a network error or a 5xx. The same key with a different request is a 422 `idempotency_key_reused`. A 409 `idempotency_key_in_use` with a `Retry-After` header means the first request is still being processed: send the request again then. A repeated response is the first one as it was, so its `download_url` links may have expired: use `permanent_url`, or get the record again for new links",
+        value_name = "IDEMPOTENCY_KEY"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+impl SendSignatureRequestArgs {
+    pub fn into_params(self, _runner: &Runner) -> Result<docspring::SendSignatureRequestParams, CliError> {
+        Ok(docspring::SendSignatureRequestParams::builder()
+            .signature_request_id(self.signature_request_id)
+            .maybe_idempotency_key(self.idempotency_key)
+            .build())
+    }
+}
+
+async fn send_signature_request(runner: &Runner, args: SendSignatureRequestArgs) -> CommandResult {
+    let params = args.into_params(runner)?;
+    let result = runner.client().await?.send_signature_request(params).await;
+    runner.finish(result, None)
+}
+
+#[derive(Debug, Args)]
 pub struct SendSlackNotificationTestMessageArgs {
     #[arg(value_name = "TEMPLATE_ID", help = "The template's ID", value_parser = crate::runner::path_segment)]
     pub template_id: String,
@@ -5165,7 +5247,7 @@ async fn update_webhook(runner: &Runner, args: UpdateWebhookArgs) -> CommandResu
 
 #[derive(Debug, Args)]
 pub struct UploadTemplateArgs {
-    #[arg(value_name = "DOCUMENT", help = "A PDF (for a PDF template) or a Word document (.docx or .odt, for a Word template). DocSpring converts an OpenDocument text file (.odt) to a Word document after responding: the template's `document.state` is `converting` until then (sync.api hosts wait for it)", value_parser = crate::runner::upload_file)]
+    #[arg(value_name = "DOCUMENT", help = "A PDF (for a PDF template) or a Word document (.docx or .odt, for a Word template). A PDF whose XFA form draws its own pages (a dynamic XFA form) makes an XFA Form; to make one from a static XFA form, use POST /templates with `template_type` `xfa_form`. DocSpring converts an OpenDocument text file (.odt) to a Word document after responding: the template's `document.state` is `converting` until then (sync.api hosts wait for it)", value_parser = crate::runner::upload_file)]
     pub document: std::path::PathBuf,
     #[arg(long, id = "wait", help = "Wait until the PDF has been processed, a `document_url`'s PDF or Word document downloaded, and an OpenDocument file converted, before responding. Default true on sync.api hosts", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
     pub wait: Option<bool>,
@@ -5182,7 +5264,7 @@ pub struct UploadTemplateArgs {
     pub parent_folder_id: Option<String>,
     #[arg(long, id = "ai_field_naming_language", help = "The language AI field setup names fields in: `auto` uses the form's language when it's written in the Latin alphabet without accents, and English otherwise; `english` always uses English; `form_language` uses the form's language and script. Default: your account's template settings", value_parser = crate::runner::EnumValueParser::new(docspring::models::AiFieldNamingLanguage::VALUES.iter().map(|value| value.as_str())).map(docspring::models::AiFieldNamingLanguage::from), value_name = "AI_FIELD_NAMING_LANGUAGE")]
     pub ai_field_naming_language: Option<docspring::models::AiFieldNamingLanguage>,
-    #[arg(long, id = "detect_fields", help = "Set up the PDF's fields as DocSpring's \"Automatically detect fields\" upload option does: import or detect the fields, name them with AI, and set up conditional logic. `field_source`, `field_naming` and `field_logic` choose how. Default false. `document.page_processing_statuses` and `document.field_logic_status` show how it's going, and `document.state` becomes `processed` once every page's fields are set up", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
+    #[arg(long, id = "detect_fields", help = "Set up the PDF's fields as DocSpring's \"Automatically detect fields\" upload option does: import or detect the fields, name them with AI, and set up conditional logic. `field_source`, `field_naming` and `field_logic` choose how. Default false. `document.page_processing_statuses` and `document.field_logic_status` show how it's going, and `document.state` becomes `processed` once every page's fields are set up. An XFA Form's fields come from its form, so for one `detect_fields` only names them with AI, and the other field setup options don't apply. A dynamic XFA form sent as a `pdf` template becomes an XFA Form: `detect_fields` names its fields with AI unless `field_naming` is `preserve`", num_args = 0..=1, default_missing_value = "true", require_equals = true, value_name = "BOOL")]
     pub detect_fields: Option<bool>,
     #[arg(long, id = "field_source", help = "With `detect_fields`, where the fields come from. `auto` (the default) imports the form fields of a fillable PDF and detects the fields of a PDF without them; `pdf_detection` detects the fields from the page layout, even on a fillable PDF; `pdf_form_fields` only imports the PDF's form fields", value_parser = crate::runner::EnumValueParser::new(docspring::models::FieldSetupSource::VALUES.iter().map(|value| value.as_str())).map(docspring::models::FieldSetupSource::from), value_name = "FIELD_SOURCE")]
     pub field_source: Option<docspring::models::FieldSetupSource>,

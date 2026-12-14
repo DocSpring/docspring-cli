@@ -1,0 +1,23 @@
+# zizmor's settings for the CLI's workflows (scripts/ci/check_github_workflows). dist writes release.yml
+# (dist-workspace.toml, `dist generate`), so a fix by hand would be overwritten by the next `dist generate`; these
+# findings are how dist builds its release workflow. publish-crates.yml and notarize.yml are ours and get every audit.
+rules:
+  # dist puts the matrix's values and its plan's outputs into run scripts
+  template-injection:
+    ignore:
+      - release.yml
+  # dist's workflow asks for contents: write at the top, which its release job needs to make the GitHub release
+  excessive-permissions:
+    ignore:
+      - release.yml
+  # dist's build matrix names its container images by tag
+  unpinned-images:
+    ignore:
+      - release.yml
+  # dist calls the custom publish jobs (publish-crates.yml, notarize.yml) with `secrets: inherit`
+  secrets-inherit:
+    ignore:
+      - release.yml
+  # It asks for the `$/` form of a local reusable workflow, which actionlint 1.7.12 rejects
+  self-repository:
+    disable: true
